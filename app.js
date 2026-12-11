@@ -1,134 +1,273 @@
-const $ = id => document.getElementById(id);
-const sky = $('sky'), land = $('land'), flight = $('flight'), plane = $('plane'), drops = $('drops');
-function polygon(ctx, color, points) {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  points.forEach(([x,y], i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
-  ctx.closePath();
-  ctx.fill();
-}
-function scenery() {
-  let seed = 789;
-  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const w = land.width = Math.ceil(sky.clientWidth / 2.5);
-  const h = land.height = Math.ceil(sky.clientHeight / 2.5);
-  const c = land.getContext('2d');
-  const gradient = c.createLinearGradient(0,0,0,h*.61);
-  gradient.addColorStop(0,'#141525'); gradient.addColorStop(.58,'#353871'); gradient.addColorStop(1,'#704b91');
-  c.fillStyle=gradient; c.fillRect(0,0,w,h);
-  for(let i=0;i<Math.max(75,w/4);i++){
-    const x=Math.floor(random()*w), y=Math.floor(random()*h*.57);
-    c.fillStyle=['#958dc2','#e5deff','#f8e5b7'][i%3];
-    c.fillRect(x,y,1,1);
-    if(i%12===0){c.fillRect(x-2,y,5,1);c.fillRect(x,y-2,1,5);c.fillStyle='#fff7d9';c.fillRect(x,y,1,1);}
+const mine=document.getElementById('mine');
+const ctx=mine.getContext('2d');
+const source=new Image();
+
+// All positions use the original image's 1677 × 938 coordinate space.
+const width=1677, height=938, step=9;
+const columns=Math.ceil(width/step), rows=Math.ceil(height/step);
+const floor=[
+  [402,286],[435,125],[513,101],[627,119],[742,157],[827,163],
+  [850,247],[927,294],[1055,320],[1164,313],[1254,284],[1291,228],
+  [1292,45],[1331,9],[1677,0],[1677,784],[1611,802],[1549,860],
+  [1493,938],[1169,938],[1091,859],[1024,786],[993,697],[974,609],
+  [949,575],[840,579],[735,577],[692,613],[665,696],[621,721],
+  [551,673],[490,684],[434,735],[414,804],[439,938],[154,938],
+  [160,876],[183,828],[198,764],[207,691],[238,615],[261,582],
+  [263,525],[287,493],[349,506],[413,470],[416,400],[397,354]
+];
+const rocks=[
+  [510,177],[450,236],[633,240],[693,300],[874,300],[1234,300],[1299,301],
+  [1355,234],[1419,299],[1540,299],[1594,58],[1655,116],[1652,239],
+  [1647,597],[569,363],[693,362],[515,419],[1116,360],[1175,360],
+  [1118,414],[1298,360],[1298,415],[1540,422],[453,476],[331,543],
+  [452,541],[571,538],[266,600],[392,657],[392,718],[391,781],[512,600],
+  [1181,593],[1054,664],[1121,661],[1175,655],[1360,541],[1418,539],
+  [1477,541],[1481,656],[1417,910]
+];
+const props=[
+  {x:1232,y:745,rx:37,ry:54},
+  {x:1298,y:679,rx:33,ry:38},
+  {x:1299,y:745,rx:34,ry:43},
+  {x:1421,y:686,rx:35,ry:50},
+  {x:930,y:427,rx:32,ry:28,blocks:false},
+  {x:1596,y:367,rx:37,ry:26,blocks:false},
+  {x:1359,y:707,rx:28,ry:24,blocks:false},
+  {x:1312,y:825,rx:27,ry:23,blocks:false}
+];
+const ore=rocks.map(([x,y])=>({x,y,rx:29,ry:25}));
+const objects=[...ore,...props];
+const questionRocks=[
+  [510,177],[693,300],[874,300],[1234,300],[1419,299],
+  [331,543],[512,600],[1054,664],[1360,541],[1540,422]
+];
+const actor={
+  x:735,y:512,facing:1,
+  outline:[[720,429],[743,424],[754,438],[752,448],[747,459],[752,470],
+    [759,476],[757,492],[752,497],[762,508],[759,518],[744,518],[737,510],
+    [729,519],[709,519],[709,508],[717,496],[707,490],[707,477],[716,469],
+    [724,461],[722,450],[716,444]]
+};
+function inside(x,y,points){
+  let hit=false;
+  for(let i=0,j=points.length-1;i<points.length;j=i++){
+    const [a,b]=points[i], [c,d]=points[j];
+    if((b>y)!==(d>y) && x<(c-a)*(y-b)/(d-b)+a)hit=!hit;
   }
-  const palettes=[['#233854','#334965','#2b415b'],['#214b5d','#376f73','#2e606b'],['#1c535e','#4b8c77','#327770'],['#164853','#589372','#286e67']];
-  palettes.forEach(([base,light,mid], layer)=>{
-    const baseline=h*(.65+layer*.095);
-    const mountains=[];
-    const spacing=Math.max(w/7,41);
-    for(let x=-spacing;x<w+spacing;x+=spacing){
-      const middle=Math.round(x+spacing*(.35+random()*.35));
-      mountains.push([[Math.round(x),Math.round(baseline+random()*h*.025)],[middle,Math.round(baseline-h*(.04+random()*.095))]]);
+  return hit;
+}
+function walkable(x,y){
+  const clearance=12;
+  return [[0,0],[-clearance,0],[clearance,0],[0,-clearance],[0,clearance]]
+    .every(([dx,dy])=>inside(x+dx,y+dy,floor)) &&
+    !objects.some(o=>o.blocks!==false && ((x-o.x)/(o.rx+clearance))**2+((y-o.y)/(o.ry+clearance))**2<=1);
+}
+const grid=Uint8Array.from({length:columns*rows},(_,i)=>
+  walkable((i%columns+.5)*step,(Math.floor(i/columns)+.5)*step));
+const cell=(x,y)=>Math.floor(x/step)+Math.floor(y/step)*columns;
+const point=i=>({x:(i%columns+.5)*step,y:(Math.floor(i/columns)+.5)*step});
+function clearSegment(a,b){
+  const distance=Math.hypot(b.x-a.x,b.y-a.y);
+  const samples=Math.max(1,Math.ceil(distance/2));
+  for(let i=0;i<=samples;i++){
+    if(!walkable(a.x+(b.x-a.x)*i/samples,a.y+(b.y-a.y)*i/samples))return false;
+  }
+  return true;
+}
+function routeTo(x,y){
+  if(x<0 || y<0 || x>=width || y>=height || !walkable(x,y)) return [];
+  const start=cell(actor.x,actor.y), end=cell(x,y);
+  if(start===end)return clearSegment(actor,{x,y})?[{x,y}]:[];
+  if(!grid[end] || !clearSegment(point(end),{x,y}))return [];
+  return pathFrom(search(start,end),start,end,{x,y});
+}
+function search(start,end=-1){
+  const previous=new Int32Array(grid.length).fill(-1);
+  const queue=[start];
+  previous[start]=start;
+  for(let i=0;i<queue.length && (end===-1 || previous[end]===-1);i++){
+    const current=queue[i], col=current%columns, row=Math.floor(current/columns);
+    for(const [dc,dr] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      const c=col+dc, r=row+dr;
+      if(c<0 || c>=columns || r<0 || r>=rows)continue;
+      const next=r*columns+c;
+      if(grid[next] && previous[next]===-1 && clearSegment(current===start?actor:point(current),point(next))){
+        previous[next]=current;
+        queue.push(next);
+      }
     }
-    polygon(c,base,[...mountains.flat(),[w,h],[0,h]]);
-    mountains.forEach(([valley,peak],i)=>{
-      const next=mountains[i+1]?.[0] || [w,h];
-      const [x,y]=peak;
-      const low=Math.min(h+8,y+h*(.125+layer*.027));
-      polygon(c,mid,[valley,[x-9,y+8],peak,[x+8,y+7],next,[x+20,low],[x+10,low-9]]);
-      polygon(c,light,[peak,[x-8,y+10],[x-12,y+22],[x-22,low-8],[x-13,low-12],[x-4,y+20],[x+3,y+18],[x+13,low-16],[x+9,y+19]]);
+  }
+  return {previous,queue};
+}
+function pathFrom(result,start,end,target){
+  if(result.previous[end]===-1)return [];
+  const path=[target];
+  for(let i=end;i!==start;i=result.previous[i])path.push(point(i));
+  return path.reverse();
+}
+function routeBeside(rock){
+  const start=cell(actor.x,actor.y);
+  const result=search(start);
+  let best=start, distance=Math.hypot(actor.x-rock.x,actor.y-rock.y);
+  for(const index of result.queue){
+    if(index===start)continue;
+    const p=point(index);
+    const candidate=Math.hypot(p.x-rock.x,p.y-rock.y);
+    if(candidate<distance){best=index;distance=candidate;}
+  }
+  if(best===start)return [];
+  const path=pathFrom(result,start,best,point(best));
+  path.pop(); // The last grid point is already the destination.
+  return path;
+}
+
+function canvas(w,h){
+  const layer=document.createElement('canvas');
+  layer.width=w;layer.height=h;
+  return layer;
+}
+function trace(context,points){
+  context.beginPath();
+  points.forEach(([x,y],i)=>i?context.lineTo(x,y):context.moveTo(x,y));
+  context.closePath();
+}
+function extract(x,y,w,h,mask){
+  const layer=canvas(w,h), context=layer.getContext('2d');
+  mask(context);
+  context.clip();
+  context.drawImage(source,-x,-y);
+  return {layer,x,y};
+}
+let ground, character, floorRepair, sprites=[], path=[], previousTime=0, stride=0, pendingRock=null, sparkleUntil=0;
+function prepare(){
+  ground=canvas(width,height);
+  const base=ground.getContext('2d');
+  base.drawImage(source,0,0);
+  base.save();
+  trace(base,[[944,499],[967,505],[971,519],[972,532],[950,531],[945,520]]);
+  base.clip();
+  base.drawImage(source,975,499,28,34,944,499,28,34);
+  base.restore();
+  sprites=objects.map(({x,y,rx,ry})=>{
+    const sprite=extract(x-rx,y-ry,rx*2,ry*2,context=>{
+      context.beginPath();
+      context.ellipse(rx,ry,rx,ry,0,0,Math.PI*2);
     });
+    base.save();
+    base.beginPath();
+    base.ellipse(x,y,rx,ry,0,0,Math.PI*2);
+    base.clip();
+    base.drawImage(source,765,463,48,42,x-rx,y-ry,rx*2,ry*2);
+    base.restore();
+    return sprite;
   });
-  for(let i=0;i<w*2.2;i++){
-    const x=Math.floor(random()*w), y=Math.floor(h*(.865+random()*.14)+Math.sin(x*.04)*h*.045);
-    c.fillStyle=['#143b48','#205858','#2c6d62','#407b68'][i%4];
-    c.fillRect(x,y,2,4);c.fillRect(x-1,y+2,4,2);
-  }
+  character=extract(706,423,58,98,context=>trace(context,actor.outline.map(([x,y])=>[x-706,y-423])));
+  const repairX=697, repairY=384, repairWidth=88, repairHeight=151;
+  floorRepair=canvas(repairWidth,repairHeight);
+  const repair=floorRepair.getContext('2d');
+  const boundary=[[724,392],[738,384],[765,384],[781,398],[784,420],[773,440],[766,464],
+    [772,503],[767,529],[750,534],[715,534],[700,524],[697,498],[702,465],[706,441]];
+  trace(repair,boundary.map(([x,y])=>[x-repairX,y-repairY]));
+  repair.clip();
+  repair.drawImage(source,771,418,repairWidth,repairHeight,0,0,repairWidth,repairHeight);
+  requestAnimationFrame(frame);
 }
-function drawPlane(t) {
-  const c=plane.getContext('2d');
-  c.clearRect(0,0,100,51);
-  polygon(c,'#252039',[[8,5],[17,5],[23,11],[25,23],[87,23],[93,28],[93,37],[87,41],[51,41],[16,31],[7,31],[5,28],[5,10]]);
-  polygon(c,'#865cb6',[[8,8],[16,8],[20,13],[22,25],[85,25],[90,29],[90,35],[85,38],[51,38],[17,28],[8,28]]);
-  polygon(c,'#af8bd4',[[8,10],[16,10],[19,15],[20,24],[85,27],[88,30],[47,31],[17,26],[8,26]]);
-  c.fillStyle='#ebc480';c.fillRect(11,15,7,2);c.fillRect(13,13,2,6);
-  c.fillStyle='#2d2537';c.fillRect(34,20,18,7);c.fillRect(37,12,12,10);
-  c.fillStyle='#d5a177';c.fillRect(41,14,8,9);c.fillRect(48,17,3,3);
-  c.fillStyle='#222a40';c.fillRect(33,12,19,3);c.fillRect(37,7,10,5);c.fillRect(47,16,2,2);
-  c.fillStyle='#66809d';c.fillRect(38,8,8,2);
-  c.fillStyle='#f0be71';c.fillRect(39,23,10,3);c.fillRect(32,22,8,2);
-  c.fillStyle='#2d2440';c.fillRect(57,9,29,7);c.fillRect(57,36,29,6);c.fillRect(60,13,4,27);c.fillRect(78,13,4,27);c.fillRect(83,38,3,8);
-  c.fillStyle='#ac80cc';c.fillRect(59,10,25,3);c.fillRect(59,37,25,2);
-  c.fillStyle='#d9b49a';c.fillRect(61,15,2,21);c.fillRect(79,15,2,21);
-  c.fillStyle='#211c32';c.fillRect(80,43,9,7);c.fillStyle='#a291b0';c.fillRect(83,45,3,3);
-  const blade=[8,16,24,13][Math.floor(t/45)%4];
-  c.fillStyle='#d5c2e5';c.fillRect(94,32-Math.floor(blade/2),2,blade);
-  c.fillStyle='#e1bd86';c.fillRect(91,30,6,4);
-}
-const active = [];
-const colors=[['#267b83','#73ddd0'],['#765781','#d2a5e2'],['#95634d','#ffcd84']];
-function parcel(x,y,age=0) {
-  const b=document.createElement('button');
-  b.className='drop';b.type='button';b.setAttribute('aria-label','打开活动盲盒');
-  const art=document.createElement('canvas');art.width=30;art.height=48;
-  b.append(art);drops.append(b);
-  const item={b, art, x, y, age, hue:colors[Math.floor(Math.random()*colors.length)], open:null};
-  active.push(item);
-  b.onclick=()=>{if(!$('note').open) openNote();};
-}
-function drawParcel(item) {
-  const open=item.age>.55;
-  if(item.open===open)return;
-  item.open=open;
-  const c=item.art.getContext('2d');c.clearRect(0,0,30,48);
-  const [face, lid]=item.hue;
-  if(open){
-    polygon(c,'#574775',[[1,16],[1,10],[4,5],[9,2],[21,2],[26,5],[29,10],[29,16]]);
-    polygon(c,'#bcafe8',[[3,14],[3,10],[8,5],[11,4],[21,4],[26,8],[27,14]]);
-    polygon(c,'#fff0ff',[[10,14],[10,9],[13,4],[17,4],[20,9],[20,14]]);
-    c.strokeStyle='#c0b9e3';c.beginPath();c.moveTo(4,16);c.lineTo(9,28);c.moveTo(25,16);c.lineTo(21,28);c.moveTo(14,16);c.lineTo(15,28);c.stroke();
-  }
-  polygon(c,'#192c41',[[4,31],[8,27],[23,27],[27,31],[27,43],[23,47],[7,47],[3,43],[3,32]]);
-  polygon(c,face,[[5,33],[24,33],[24,43],[22,45],[7,45],[5,43]]);
-  polygon(c,lid,[[7,29],[23,29],[25,32],[5,32]]);
-  c.fillStyle='#fce4a0'; c.fillRect(11,35,7,2);c.fillRect(17,36,2,3);c.fillRect(14,39,4,2);c.fillRect(14,43,2,1);
-}
-scenery();window.addEventListener('resize',scenery);
-for(let i=0;i<6;i++)parcel(sky.clientWidth*(.09+i*.155),sky.clientHeight*(.53+(.07*(i%3))),2+i*.3);
-let elapsed=0,last=0,nextDrop=0;
-const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-function animate(now){
-  const dt=Math.min(.05,(now-last)/1000);last=now;elapsed+=dt;
-  const w=sky.clientWidth,h=sky.clientHeight,pw=plane.clientWidth;
-  const x=(w*.49+elapsed*(w+pw*2)/13)%(w+pw*2)-pw;
-  const y=flight.offsetTop+Math.sin(elapsed*1.8)*7;
-  flight.style.transform='translate('+Math.round(x)+'px,'+Math.round(y-flight.offsetTop)+'px)';
-  drawPlane(now);
-  const cargo=x+pw*.45;
-  if(!reduced.matches && elapsed>=nextDrop && cargo>26 && cargo<w-26){
-    parcel(cargo,y+pw*.38-53);nextDrop=elapsed+(w<600?.95:1.12);
-  }
-  for(let i=active.length-1;i>=0;i--){
-    const item=active[i];
-    if(!reduced.matches&&document.activeElement!==item.b){
-      item.age+=dt;
-      item.y+=dt*h*(item.age<.55?.22:.10);
+function frame(time){
+  const distance=previousTime?Math.min(40,time-previousTime)*.19:0;
+  previousTime=time;
+  let remaining=distance;
+  while(path.length && remaining>0){
+    const target=path[0], dx=target.x-actor.x, dy=target.y-actor.y;
+    const length=Math.hypot(dx,dy);
+    if(dx)actor.facing=Math.sign(dx);
+    if(length<=remaining){
+      actor.x=target.x;actor.y=target.y;
+      remaining-=length;
+      path.shift();
+    }else{
+      actor.x+=dx/length*remaining;actor.y+=dy/length*remaining;
+      remaining=0;
     }
-    drawParcel(item);
-    item.b.style.transform='translate('+Math.round(item.x-29+Math.sin(item.age*2)*9)+'px,'+Math.round(item.y)+'px)';
-    if(item.y>h+30){item.b.remove();active.splice(i,1);}
   }
-  if(!reduced.matches)requestAnimationFrame(animate);
+  stride+=distance-remaining;
+  if(pendingRock && !path.length){
+    if(Math.hypot(actor.x-pendingRock.x,actor.y-pendingRock.y)<=60) sparkleUntil=time+650;
+    pendingRock=null;
+  }
+  if(sparkleUntil && time>=sparkleUntil){
+    sparkleUntil=0;
+    openNote();
+  }
+  ctx.drawImage(ground,0,0);
+  for(const sprite of sprites)ctx.drawImage(sprite.layer,sprite.x,sprite.y);
+  ctx.drawImage(floorRepair,697,384);
+  const questionPixels=[[0,0,7,2],[6,1,2,3],[3,4,4,2],[3,8,2,1]];
+  for(const [x,y] of questionRocks){
+    for(const [color,offset] of [['#352216',3],['#fff078',0]]){
+      ctx.fillStyle=color;
+      for(const [px,py,w,h] of questionPixels){
+        ctx.fillRect(x-12+px*3+offset,y-13+py*3+offset,w*3,h*3);
+      }
+    }
+  }
+  ctx.save();
+  const walking=path.length>0;
+  const poses=[[0,0,0],[2,-2,-1],[1,-1,-1],[0,0,0],[-2,2,-1],[-1,1,-1]];
+  const [leftStep,rightStep,bob]=walking ? poses[Math.floor(stride/14)%poses.length] : poses[0];
+  const snap=value=>Math.round(value/2)*2;
+  ctx.translate(walking?snap(actor.x):Math.round(actor.x),walking?snap(actor.y):Math.round(actor.y));
+  ctx.scale(actor.facing,1);
+  // Draw the head separately so it stays larger relative to the smaller body.
+  ctx.drawImage(character.layer,0,0,58,39,-28,-78+bob,56,38);
+  ctx.scale(.8,.8);
+  ctx.drawImage(character.layer,0,39,58,37,-29,-50+bob,58,37);
+  ctx.drawImage(character.layer,0,76,29,22,-29+leftStep,-13+bob+Math.min(0,leftStep),29,22);
+  ctx.drawImage(character.layer,29,76,29,22,rightStep,-13+bob+Math.min(0,rightStep),29,22);
+  ctx.restore();
+  if(sparkleUntil){
+    const rise=Math.round((650-sparkleUntil+time)/45);
+    const x=Math.round(actor.x), y=Math.round(actor.y)-57-rise;
+    for(const [color,points] of [
+      ['#263244',[[-18,-8],[-9,-17],[9,-17],[18,-8],[0,14]]],
+      ['#b8c9dc',[[-14,-8],[-7,-14],[7,-14],[14,-8],[0,10]]],
+      ['#f6fbff',[[-14,-8],[-7,-14],[7,-14],[4,-8]]],
+      ['#768ca8',[[4,-8],[14,-8],[0,10]]],
+      ['#ddeafa',[[-14,-8],[4,-8],[0,10]]]
+    ]){
+      trace(ctx,points.map(([dx,dy])=>[x+dx,y+dy]));
+      ctx.fillStyle=color;
+      ctx.fill();
+    }
+  }
+  requestAnimationFrame(frame);
 }
-requestAnimationFrame(animate);
-reduced.addEventListener('change',()=>{if(!reduced.matches){last=performance.now();requestAnimationFrame(animate);}});
-const note=$('note');
+
+mine.addEventListener('click',event=>{
+  if(!ground || sparkleUntil || note.open)return;
+  const rect=mine.getBoundingClientRect();
+  const fit=getComputedStyle(mine).objectFit;
+  const scale=(fit==='contain'?Math.min:Math.max)(rect.width/width,rect.height/height);
+  const x=(event.clientX-rect.left+(width*scale-rect.width)/2)/scale;
+  const y=(event.clientY-rect.top+(height*scale-rect.height)/2)/scale;
+  if(x<0 || y<0 || x>=width || y>=height)return;
+  let rock=ore.find(o=>((x-o.x)/o.rx)**2+((y-o.y)/o.ry)**2<=1);
+  if(!rock && event.pointerType==='touch' && inside(x,y,floor)){
+    let closest=12/scale;
+    for(const candidate of ore){
+      const distance=Math.hypot(x-candidate.x,y-candidate.y);
+      if(distance<closest){rock=candidate;closest=distance;}
+    }
+  }
+  path=rock?routeBeside(rock):routeTo(x,y);
+  pendingRock=rock && questionRocks.some(([a,b])=>a===rock.x && b===rock.y)?rock:null;
+});
+source.onload=prepare;
+source.src='mine-background.png';
+const note=document.getElementById('note');
 const skyNote=document.querySelector('.sky-note');
 const invitation=skyNote.textContent;
 
 let usedLocally=[];
-const drawKey='gratitude-valley-active-health-draws-v1';
+const drawKey='care-in-the-mine-draws-v1';
 
 function drawLocal(){
   try {
@@ -151,8 +290,8 @@ function openNote(){
     return;
   }
   skyNote.textContent=invitation;
-  $('prompt').textContent=question;
+  document.getElementById('prompt').textContent=question;
   note.showModal();
 }
 
-$('again').onclick=()=>note.close();
+document.getElementById('again').onclick=()=>note.close();
