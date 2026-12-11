@@ -1,9 +1,15 @@
 const mine=document.getElementById('mine');
-const ctx=mine.getContext('2d');
+const display=mine.getContext('2d');
 const source=new Image();
 
 // All positions use the original image's 1677 × 938 coordinate space.
 const width=1677, height=938, step=9;
+const world=canvas(width,height);
+const ctx=world.getContext('2d');
+const mobileView=matchMedia('(max-width:600px) and (orientation:portrait)');
+const overview={x:0,y:0,w:width,h:height};
+const closeup={x:1000,y:0,w:510,h:height};
+let view=mobileView.matches?closeup:overview;
 const columns=Math.ceil(width/step), rows=Math.ceil(height/step);
 const floor=[
   [402,286],[435,125],[513,101],[627,119],[742,157],[827,163],
@@ -37,8 +43,8 @@ const props=[
 const ore=rocks.map(([x,y])=>({x,y,rx:29,ry:25}));
 const objects=[...ore,...props];
 const questionRocks=[
-  [510,177],[693,300],[874,300],[1234,300],[1419,299],
-  [331,543],[512,600],[1054,664],[1360,541],[1540,422]
+  [1355,234],[1234,300],[1299,301],[1419,299],[1116,360],
+  [1175,360],[1298,415],[1360,541],[1181,593],[1121,661]
 ];
 const actor={
   x:735,y:512,facing:1,
@@ -74,11 +80,14 @@ function clearSegment(a,b){
   return true;
 }
 function routeTo(x,y){
-  if(x<0 || y<0 || x>=width || y>=height || !walkable(x,y)) return [];
+  if(!inView(x,y) || !walkable(x,y)) return [];
   const start=cell(actor.x,actor.y), end=cell(x,y);
   if(start===end)return clearSegment(actor,{x,y})?[{x,y}]:[];
   if(!grid[end] || !clearSegment(point(end),{x,y}))return [];
   return pathFrom(search(start,end),start,end,{x,y});
+}
+function inView(x,y){
+  return x>=view.x && y>=view.y && x<view.x+view.w && y<view.y+view.h;
 }
 function search(start,end=-1){
   const previous=new Int32Array(grid.length).fill(-1);
@@ -90,7 +99,8 @@ function search(start,end=-1){
       const c=col+dc, r=row+dr;
       if(c<0 || c>=columns || r<0 || r>=rows)continue;
       const next=r*columns+c;
-      if(grid[next] && previous[next]===-1 && clearSegment(current===start?actor:point(current),point(next))){
+      const nextPoint=point(next);
+      if(grid[next] && previous[next]===-1 && inView(nextPoint.x,nextPoint.y) && clearSegment(current===start?actor:point(current),nextPoint)){
         previous[next]=current;
         queue.push(next);
       }
@@ -138,64 +148,6 @@ function extract(x,y,w,h,mask){
   return {layer,x,y};
 }
 let ground, character, floorRepair, sprites=[], path=[], previousTime=0, stride=0, pendingRock=null, sparkleUntil=0;
-const caveExtension=document.getElementById('cave-extension');
-function paintCaveExtension(){
-  if(!source.naturalWidth || !caveExtension.clientWidth)return;
-  const displayWidth=caveExtension.clientWidth;
-  const displayHeight=caveExtension.clientHeight;
-  const density=Math.min(window.devicePixelRatio || 1,3);
-  const w=caveExtension.width=Math.round(displayWidth*density);
-  const h=caveExtension.height=Math.round(displayHeight*density);
-  const c=caveExtension.getContext('2d');
-  const scale=Math.min(w/width,h/height);
-  const mapHeight=Math.round(height*scale);
-  const mapTop=Math.floor((h-mapHeight)/2);
-  if(mapTop<1)return;
-  c.imageSmoothingEnabled=false;
-
-  // Tile an empty floor sample at the same scale as the playable map.
-  const tileW=Math.max(1,Math.round(80*scale));
-  const tileH=Math.max(1,Math.round(68*scale));
-  for(let y=0,row=0;y<h;y+=tileH,row++){
-    for(let x=0,col=0;x<w;x+=tileW,col++){
-      c.save();
-      c.translate(x+(col%2?tileW:0),y+(row%2?tileH:0));
-      c.scale(col%2?-1:1,row%2?-1:1);
-      c.drawImage(source,765,463,80,68,0,0,tileW,tileH);
-      c.restore();
-    }
-  }
-
-  // Frame the extension with stepped rock outcrops and warm shadow.
-  let seed=438;
-  const random=()=> (seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
-  const unit=Math.max(2,Math.round(scale*8));
-  const emit=(color,points)=>{
-    c.fillStyle=color;
-    trace(c,points);
-    c.fill();
-  };
-  for(const [start,end] of [[0,mapTop],[mapTop+mapHeight,h]]){
-    const border=[];
-    for(let y=start;y<=end+4*unit;y+=4*unit){
-      const edge=(8+Math.round(4*Math.sin(y/(13*unit))+random()*5))*unit;
-      border.push([edge,y]);
-    }
-    for(const side of [1,-1]){
-      const xAt=x=>side===1?x:w-x;
-      emit('#110c0b',[[xAt(0),start],...border.map(([x,y])=>[xAt(x),y]),[xAt(0),end+4*unit]]);
-      for(const [x,y] of border){
-        const k=unit*(2+Math.floor(random()*3));
-        const left=xAt(x)-k;
-        emit('#21150d',[[left,y],[left+k,y-unit],[left+2*k,y],[left+2*k,y+2*unit],[left+k,y+4*unit],[left,y+3*unit]]);
-        emit('#594020',[[left+unit,y],[left+k,y],[left+2*k-unit,y+unit],[left+k,y+2*unit],[left+unit,y+unit]]);
-      }
-    }
-    c.fillStyle='#120c0c55';
-    c.fillRect(0,start,w,end-start);
-  }
-}
-
 function prepare(){
   ground=canvas(width,height);
   const base=ground.getContext('2d');
@@ -296,17 +248,17 @@ function frame(time){
       ctx.fill();
     }
   }
+  display.drawImage(world,view.x,view.y,view.w,view.h,0,0,view.w,view.h);
   requestAnimationFrame(frame);
 }
 
 mine.addEventListener('click',event=>{
   if(!ground || sparkleUntil || note.open)return;
   const rect=mine.getBoundingClientRect();
-  const fit=getComputedStyle(mine).objectFit;
-  const scale=(fit==='contain'?Math.min:Math.max)(rect.width/width,rect.height/height);
-  const x=(event.clientX-rect.left+(width*scale-rect.width)/2)/scale;
-  const y=(event.clientY-rect.top+(height*scale-rect.height)/2)/scale;
-  if(x<0 || y<0 || x>=width || y>=height)return;
+  const scale=Math.max(rect.width/view.w,rect.height/view.h);
+  const x=view.x+(event.clientX-rect.left+(view.w*scale-rect.width)/2)/scale;
+  const y=view.y+(event.clientY-rect.top+(view.h*scale-rect.height)/2)/scale;
+  if(!inView(x,y))return;
   let rock=ore.find(o=>((x-o.x)/o.rx)**2+((y-o.y)/o.ry)**2<=1);
   if(!rock && event.pointerType==='touch' && inside(x,y,floor)){
     let closest=12/scale;
@@ -318,8 +270,18 @@ mine.addEventListener('click',event=>{
   path=rock?routeBeside(rock):routeTo(x,y);
   pendingRock=rock && questionRocks.some(([a,b])=>a===rock.x && b===rock.y)?rock:null;
 });
-source.onload=()=>{prepare();paintCaveExtension();};
-window.addEventListener('resize',paintCaveExtension);
+source.onload=prepare;
+function updateView(){
+  view=mobileView.matches?closeup:overview;
+  mine.width=view.w;
+  mine.height=view.h;
+  display.imageSmoothingEnabled=false;
+  path=[];
+  pendingRock=null;
+  if(!inView(actor.x,actor.y)){actor.x=1191;actor.y=506;}
+}
+mobileView.addEventListener('change',updateView);
+updateView();
 source.src='mine-background.png';
 const note=document.getElementById('note');
 const skyNote=document.querySelector('.sky-note');
