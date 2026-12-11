@@ -138,6 +138,64 @@ function extract(x,y,w,h,mask){
   return {layer,x,y};
 }
 let ground, character, floorRepair, sprites=[], path=[], previousTime=0, stride=0, pendingRock=null, sparkleUntil=0;
+const caveExtension=document.getElementById('cave-extension');
+function paintCaveExtension(){
+  if(!source.naturalWidth || !caveExtension.clientWidth)return;
+  const displayWidth=caveExtension.clientWidth;
+  const displayHeight=caveExtension.clientHeight;
+  const density=Math.min(window.devicePixelRatio || 1,3);
+  const w=caveExtension.width=Math.round(displayWidth*density);
+  const h=caveExtension.height=Math.round(displayHeight*density);
+  const c=caveExtension.getContext('2d');
+  const scale=Math.min(w/width,h/height);
+  const mapHeight=Math.round(height*scale);
+  const mapTop=Math.floor((h-mapHeight)/2);
+  if(mapTop<1)return;
+  c.imageSmoothingEnabled=false;
+
+  // Tile an empty floor sample at the same scale as the playable map.
+  const tileW=Math.max(1,Math.round(80*scale));
+  const tileH=Math.max(1,Math.round(68*scale));
+  for(let y=0,row=0;y<h;y+=tileH,row++){
+    for(let x=0,col=0;x<w;x+=tileW,col++){
+      c.save();
+      c.translate(x+(col%2?tileW:0),y+(row%2?tileH:0));
+      c.scale(col%2?-1:1,row%2?-1:1);
+      c.drawImage(source,765,463,80,68,0,0,tileW,tileH);
+      c.restore();
+    }
+  }
+
+  // Frame the extension with stepped rock outcrops and warm shadow.
+  let seed=438;
+  const random=()=> (seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
+  const unit=Math.max(2,Math.round(scale*8));
+  const emit=(color,points)=>{
+    c.fillStyle=color;
+    trace(c,points);
+    c.fill();
+  };
+  for(const [start,end] of [[0,mapTop],[mapTop+mapHeight,h]]){
+    const border=[];
+    for(let y=start;y<=end+4*unit;y+=4*unit){
+      const edge=(8+Math.round(4*Math.sin(y/(13*unit))+random()*5))*unit;
+      border.push([edge,y]);
+    }
+    for(const side of [1,-1]){
+      const xAt=x=>side===1?x:w-x;
+      emit('#110c0b',[[xAt(0),start],...border.map(([x,y])=>[xAt(x),y]),[xAt(0),end+4*unit]]);
+      for(const [x,y] of border){
+        const k=unit*(2+Math.floor(random()*3));
+        const left=xAt(x)-k;
+        emit('#21150d',[[left,y],[left+k,y-unit],[left+2*k,y],[left+2*k,y+2*unit],[left+k,y+4*unit],[left,y+3*unit]]);
+        emit('#594020',[[left+unit,y],[left+k,y],[left+2*k-unit,y+unit],[left+k,y+2*unit],[left+unit,y+unit]]);
+      }
+    }
+    c.fillStyle='#120c0c55';
+    c.fillRect(0,start,w,end-start);
+  }
+}
+
 function prepare(){
   ground=canvas(width,height);
   const base=ground.getContext('2d');
@@ -260,7 +318,8 @@ mine.addEventListener('click',event=>{
   path=rock?routeBeside(rock):routeTo(x,y);
   pendingRock=rock && questionRocks.some(([a,b])=>a===rock.x && b===rock.y)?rock:null;
 });
-source.onload=prepare;
+source.onload=()=>{prepare();paintCaveExtension();};
+window.addEventListener('resize',paintCaveExtension);
 source.src='mine-background.png';
 const note=document.getElementById('note');
 const skyNote=document.querySelector('.sky-note');
