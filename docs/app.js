@@ -282,7 +282,7 @@ function updateView(){
 }
 mobileView.addEventListener('change',updateView);
 updateView();
-source.src='mine-background.png';
+source.src='mine-background.jpg';
 const note=document.getElementById('note');
 const skyNote=document.querySelector('.sky-note');
 const invitation=skyNote.textContent;
